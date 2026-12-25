@@ -179,7 +179,7 @@ final class JoystickController {
             movementTask = nil
             phase = .failed(message)
 
-        case .openingTunnel, .discovering, .connecting:
+        case .discovering, .connecting:
             break
         }
     }

@@ -14,8 +14,6 @@ struct PairingSetupView: View {
     @State private var pairingShareItem: PairingShareItem?
     @State private var exportToast: String?
 
-    private let localDevVPNURL = URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044")!
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -287,17 +285,8 @@ struct PairingSetupView: View {
                 .font(.headline)
 
             requirementRow(number: "1", text: "在此配对这台 iPhone，或导入其已有的 RPPairing 文件。")
-            requirementRow(number: "2", text: TunnelProvider.current.setupStepText)
+            requirementRow(number: "2", text: "连接 Wi‑Fi，或在蜂窝网络下开启个人热点（会创建 172.20.10.1 的本地网桥）。无需安装 LocalDevVPN 或任何 VPN 配置。")
             requirementRow(number: "3", text: "请在 iPhone 上保持开发者模式为开启状态。")
-
-            // 隧道版自带隧道，不必引导用户去装 LocalDevVPN。
-            if TunnelProvider.current == .localDevVPN {
-                Link(destination: localDevVPNURL) {
-                    Label("查看 LocalDevVPN", systemImage: "arrow.up.right.square")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-            }
 
             Text("iOS 27 支持全新的设备端配对。模拟器可以测试此界面，但苹果仅在真机 iPhone 上开放真实握手。")
                 .font(.caption)
@@ -480,7 +469,7 @@ struct PairingSetupView: View {
                 ? "在这台 iPhone 上安全创建配对，或导入已有文件。"
                 : "连接你的真机 iPhone 以创建配对，或导入已有文件。"
         case .paired:
-            return "当\(TunnelProvider.current.inlineName)连接后，wloc 即可使用此记录。"
+            return "连接 Wi‑Fi 或开启个人热点后，wloc 即可通过免 VPN 直连使用此记录。"
         case .failed(let message):
             return message
         }

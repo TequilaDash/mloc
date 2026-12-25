@@ -18,6 +18,8 @@ use idevice::remote_pairing::{
 use idevice::rsd::RsdHandshake;
 use idevice::{RsdService, tcp};
 use serde_json::{Value as JsVal, json};
+
+mod ldprobe;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout};
@@ -545,8 +547,10 @@ async fn run_location_session(
     let peer_ip: IpAddr = peer_address
         .parse()
         .map_err(|_| "LocalDevVPN returned an invalid device address.".to_string())?;
-    let pairing_address = SocketAddr::new(peer_ip, remote_pairing_port);
-    let stream = timeout(SESSION_TIMEOUT, TcpStream::connect(pairing_address))
+    let stream = timeout(
+        SESSION_TIMEOUT,
+        ldprobe::connect_local(peer_ip, remote_pairing_port, SESSION_TIMEOUT),
+    )
         .await
         .map_err(|_| {
             "LocalDevVPN did not make the iPhone connection available in time.".to_string()
@@ -576,7 +580,7 @@ async fn run_location_session(
         .map_err(|_| "The iPhone could not create its secure tunnel.".to_string())?;
     let tunnel_stream = timeout(
         SESSION_TIMEOUT,
-        TcpStream::connect(SocketAddr::new(peer_ip, tunnel_port)),
+        ldprobe::connect_local(peer_ip, tunnel_port, SESSION_TIMEOUT),
     )
     .await
     .map_err(|_| "LocalDevVPN did not open the secure tunnel in time.".to_string())?
@@ -845,9 +849,9 @@ pub unsafe extern "C" fn rl_device_pairing_verify(
         tokio::time::timeout(std::time::Duration::from_secs(15), async move {
             // Reuse the RSD connection pattern from run_location_session.
             let peer_ip = host;
-            let stream = timeout(SESSION_TIMEOUT, TcpStream::connect((peer_ip, port)))
+            let stream = timeout(SESSION_TIMEOUT, ldprobe::connect_local(peer_ip, port, SESSION_TIMEOUT))
                 .await
-                .map_err(|_| "连接超时（请确认 10.7.0.1 回环代理已开启）".to_string())?
+                .map_err(|_| "连接超时（请确认已连接 Wi‑Fi，或在蜂窝网络下开启个人热点）".to_string())?
                 .map_err(|e| format!("无法连接 {peer_ip}:{port}：{e}"))?;
             let _ = stream.set_nodelay(true);
             let mut client = RemotePairingClient::new(RpPairingSocket::new(stream), DEFAULT_HOST_NAME);
@@ -861,7 +865,7 @@ pub unsafe extern "C" fn rl_device_pairing_verify(
                 .map_err(|_| "创建隧道超时".to_string())?
                 .map_err(|e| format!("无法创建设备隧道：{e}"))?;
             let key = client.encryption_key().to_vec();
-            let ts = timeout(SESSION_TIMEOUT, TcpStream::connect((peer_ip, tunnel_port))).await
+            let ts = timeout(SESSION_TIMEOUT, ldprobe::connect_local(peer_ip, tunnel_port, SESSION_TIMEOUT)).await
                 .map_err(|_| "隧道连接超时".to_string())?
                 .map_err(|e| format!("无法连接设备隧道：{e}"))?;
             let _ = ts.set_nodelay(true);
@@ -936,7 +940,7 @@ pub unsafe extern "C" fn rl_rppairing_open_service(
     let result = service_runtime().block_on(async move {
         tokio::time::timeout(std::time::Duration::from_secs(20), async move {
             let peer_ip = host;
-            let stream = timeout(SESSION_TIMEOUT, TcpStream::connect((peer_ip, port))).await
+            let stream = timeout(SESSION_TIMEOUT, ldprobe::connect_local(peer_ip, port, SESSION_TIMEOUT)).await
                 .map_err(|_| "连接超时".to_string())?
                 .map_err(|e| format!("无法连接 {peer_ip}:{port}：{e}"))?;
             let _ = stream.set_nodelay(true);
@@ -951,7 +955,7 @@ pub unsafe extern "C" fn rl_rppairing_open_service(
                 .map_err(|_| "创建隧道超时".to_string())?
                 .map_err(|e| format!("无法创建设备隧道：{e}"))?;
             let key = client.encryption_key().to_vec();
-            let ts = timeout(SESSION_TIMEOUT, TcpStream::connect((peer_ip, tunnel_port))).await
+            let ts = timeout(SESSION_TIMEOUT, ldprobe::connect_local(peer_ip, tunnel_port, SESSION_TIMEOUT)).await
                 .map_err(|_| "隧道连接超时".to_string())?
                 .map_err(|e| format!("无法连接设备隧道：{e}"))?;
             let _ = ts.set_nodelay(true);

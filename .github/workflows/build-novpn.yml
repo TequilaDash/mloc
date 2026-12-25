@@ -1,0 +1,186 @@
+name: Build novpn Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          set -e
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$XCODE" ]; then
+            XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -n "$XCODE" ]; then
+            echo "Selecting: $XCODE"
+            sudo xcode-select -s "$XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhoneOS SDK: $SDK_VER"
+          echo "IOS_SDK_MAJOR=${SDK_VER%%.*}" >> "$GITHUB_ENV"
+
+      - name: Install Rust targets
+        run: |
+          set -e
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustc --version
+          cargo --version
+
+      - name: Build RoamPairingFFI (Rust)
+        run: |
+          set -e
+          [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+          rm -rf Frameworks/RoamPairingFFI.xcframework
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          zsh scripts/build-pairing-engine.sh
+          test -d Frameworks/RoamPairingFFI.xcframework
+
+      - name: Inject optional MFi credentials
+        env:
+          MFI_CERT_P7B_B64: ${{ secrets.MFI_CERT_P7B_B64 }}
+          MFI_IDENTITY_PK8_B64: ${{ secrets.MFI_IDENTITY_PK8_B64 }}
+        run: |
+          set -e
+          mkdir -p RoamControl/Resources/MFi
+          if [ -n "$MFI_CERT_P7B_B64" ] && [ -n "$MFI_IDENTITY_PK8_B64" ]; then
+            printf '%s' "$MFI_CERT_P7B_B64" | base64 --decode > RoamControl/Resources/MFi/certificate.p7b
+            printf '%s' "$MFI_IDENTITY_PK8_B64" | base64 --decode > RoamControl/Resources/MFi/identity.pk8
+            test -s RoamControl/Resources/MFi/certificate.p7b
+            test -s RoamControl/Resources/MFi/identity.pk8
+            echo "已注入 MFi 凭据（虚拟外设路径可用）"
+          else
+            echo "未配置 MFi secrets，跳过注入（虚拟外设路径不可用，配对路径不受影响）"
+          fi
+
+      - name: Build unsigned Release archive
+        run: |
+          set -e
+          DEPLOY_TARGET=27.0
+          if [ "${IOS_SDK_MAJOR:-0}" -lt 27 ]; then
+            DEPLOY_TARGET=26.0
+          fi
+          echo "Using IPHONEOS_DEPLOYMENT_TARGET=$DEPLOY_TARGET"
+          xcodebuild clean archive \
+            -project RoamControl.xcodeproj \
+            -scheme RoamControl \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MLoc.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            IPHONEOS_DEPLOYMENT_TARGET="$DEPLOY_TARGET" \
+            ROAMCONTROL_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          set -e
+          APP_PATH="$RUNNER_TEMP/MLoc.xcarchive/Products/Applications/RoamControl.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "未找到 .app：$APP_PATH" >&2
+            ls -R "$RUNNER_TEMP/MLoc.xcarchive/Products" || true
+            exit 1
+          fi
+          echo "App PlugIns:"
+          ls -R "$APP_PATH/PlugIns" || true
+          if [ -d "$APP_PATH/PlugIns/WlocTunnel.appex" ]; then
+            echo "错误：产物中仍带有已移除的 WlocTunnel.appex" >&2
+            exit 1
+          fi
+
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist")
+          IPA_NAME="MLoc-novpn-${VERSION}-${BUILD}-unsigned.ipa"
+
+          WORK="$RUNNER_TEMP/ipa_work"
+          rm -rf "$WORK" && mkdir -p "$WORK/Payload"
+          cp -R "$APP_PATH" "$WORK/Payload/"
+          (cd "$WORK" && zip -qry "$RUNNER_TEMP/$IPA_NAME" Payload)
+          ls -lh "$RUNNER_TEMP/$IPA_NAME"
+          shasum -a 256 "$RUNNER_TEMP/$IPA_NAME" | tee "$RUNNER_TEMP/$IPA_NAME.sha256"
+
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MLoc-novpn-unsigned-ipa
+          path: |
+            ${{ runner.temp }}/MLoc-novpn-*-unsigned.ipa
+            ${{ runner.temp }}/MLoc-novpn-*-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME}"
+          IPA="$RUNNER_TEMP/$IPA_NAME"
+          SHA256=$(shasum -a 256 "$IPA" | awk '{print $1}')
+
+          NOTES=$(cat <<EOF
+          **MLoc novpn 免 VPN 版 v${VERSION}（Build ${BUILD}）未签名 IPA**
+
+          未签名包，请用自己的 Apple 账号通过 SideStore / AltStore / 爱思等工具自签后安装。需要 iOS 27.0 及以上，并开启开发者模式。
+
+          ### 这个版本不同在哪
+
+          - **不再需要 VPN、网络扩展或 LocalDevVPN**：移除了 WlocTunnel.appex、TunnelShared、Go gs-loc MITM 代理及其它隧道代码，**不需要任何 entitlements**，免费 Apple ID 自签即可；也不再和其它 VPN（Surge / ClashMi / Shadowrocket 等）抢槽位。
+          - **ldprobe 式本机直连**：Rust 配对引擎用 AF_INET6 + IPV6_V6ONLY=0 + IPV6_BOUND_IF=lo0，绑定并连接本机 IPv4 映射地址（::ffff:<本机 IPv4>），直接访问这台 iPhone 自身的配对服务（Remote Pairing / RSD）与位置模拟引擎（DVT LocationSimulation）。
+          - 保留：设备端配对（无码 / 配对码）、RPPairing 文件导入导出、路线与摇杆、实时活动；带 MFi 凭据时虚拟外设路径仍可用。
+
+          ### 前提条件
+
+          必须存在「非回环、非点对点」的本机 IPv4 接口：
+
+          - ✅ 连接 Wi‑Fi（en0）
+          - ✅ 蜂窝网络下开启个人热点（bridge100，通常为 172.20.10.1）
+          - ❌ 纯蜂窝或飞行模式下不可用，应用会提示原因
+
+          ldprobe 路径属于研究性利用，实际可达性以真机与系统版本为准。安装与使用说明见 [README](https://github.com/${GITHUB_REPOSITORY}#readme)，变更见 [CHANGELOG](https://github.com/${GITHUB_REPOSITORY}/blob/novpn/CHANGELOG.md)。
+
+          \`\`\`
+          ${IPA_NAME}
+          SHA-256  ${SHA256}
+          \`\`\`
+          EOF
+          )
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，覆盖上传 IPA。"
+            gh release upload "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "MLoc novpn ${TAG}（免 VPN 版）" \
+              --notes "$NOTES" \
+              --target "${GITHUB_SHA}" \
+              "$IPA"
+          fi

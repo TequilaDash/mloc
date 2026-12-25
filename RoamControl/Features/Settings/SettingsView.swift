@@ -72,17 +72,6 @@ struct SettingsView: View {
                             }
                         }
                         .foregroundStyle(.primary)
-
-                        // 隧道扩展只存在于企业签名版本里，标准版不显示这一项。
-                        if LocalTunnelController.isBundled {
-                            NavigationLink {
-                                LocalTunnelView()
-                            } label: {
-                                Label("本机隧道", systemImage: "point.forward.to.point.capsulepath")
-                            }
-                        } else {
-                            tunnelSourceRow
-                        }
                     }
                 }
 
@@ -277,32 +266,6 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
         }
-    }
-
-    /// 隧道来源。两种来源只差一件事：找不到设备时要不要切到 LocalDevVPN 去开隧道。
-    /// 用 Egern、ClashMi 一类代理提供隧道的人不需要那次跳转——代理本来就在跑，
-    /// 跳过去只会跳到一个没装的应用，或者让人去装一个根本不需要的东西。
-    @ViewBuilder
-    private var tunnelSourceRow: some View {
-        Picker(selection: tunnelSourceBinding) {
-            ForEach(ExternalTunnelSource.allCases) { source in
-                Text(source.title).tag(source)
-            }
-        } label: {
-            Label("隧道来源", systemImage: "point.forward.to.point.capsulepath")
-        }
-
-        Text(appModel.externalTunnelSource.detail)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var tunnelSourceBinding: Binding<ExternalTunnelSource> {
-        Binding(
-            get: { appModel.externalTunnelSource },
-            set: { appModel.setExternalTunnelSource($0) }
-        )
     }
 
     @ViewBuilder

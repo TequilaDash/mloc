@@ -7,8 +7,8 @@ struct ConnectionHealthView: View {
     @State private var isShowingDeviceSetup = false
     @State private var expandedSections: Set<HealthSection> = [.status]
 
-    /// 隧道版自己提供隧道，标准版靠 LocalDevVPN，这一页的称呼与帮助入口随之不同。
-    private let provider = TunnelProvider.current
+    /// 免 VPN 模式：通过本机 IPv4 接口直接访问 127.0.0.1 级别的本机配对服务。
+    private let linkName = "免 VPN 直连"
 
     var body: some View {
         List {
@@ -29,7 +29,7 @@ struct ConnectionHealthView: View {
                     )
 
                     healthRow(
-                        title: provider.name,
+                        title: "本地直连",
                         value: localDevVPNValue,
                         symbol: localDevVPNSymbol,
                         color: localDevVPNColor
@@ -83,7 +83,7 @@ struct ConnectionHealthView: View {
                         .foregroundStyle(.secondary)
                     }
 
-                    SettingsFootnote("此项会检查已保存的配对记录，以及配对的 iPhone 是否可通过\(provider.inlineName)发现。它绝不会启动、更改或停止你的位置。")
+                    SettingsFootnote("此项会检查已保存的配对记录，以及配对的 iPhone 是否可通过\(linkName)发现。它绝不会启动、更改或停止你的位置。")
                 }
             }
 
@@ -107,18 +107,6 @@ struct ConnectionHealthView: View {
                     }
                     .foregroundStyle(.primary)
 
-                    // 隧道版自带隧道，不必引导用户去装 LocalDevVPN。
-                    if provider == .localDevVPN {
-                        Link(destination: appModel.localDevVPNInstallURL) {
-                            Label("在 App Store 中打开 LocalDevVPN", systemImage: "arrow.up.right.square")
-                        }
-                    } else {
-                        NavigationLink {
-                            LocalTunnelView()
-                        } label: {
-                            Label("本机隧道", systemImage: "point.forward.to.point.capsulepath")
-                        }
-                    }
                 }
             }
         }
@@ -209,7 +197,6 @@ struct ConnectionHealthView: View {
     private var sessionValue: String {
         switch appModel.deviceSession.phase {
         case .idle: "未激活"
-        case .openingTunnel: provider.preparingStatus
         case .discovering: "正在查找这台 iPhone"
         case .connecting: "正在连接"
         case .active: "已激活"
@@ -221,7 +208,7 @@ struct ConnectionHealthView: View {
     private var sessionSymbol: String {
         switch appModel.deviceSession.phase {
         case .idle: "pause.circle"
-        case .openingTunnel, .discovering, .connecting: "arrow.triangle.2.circlepath"
+        case .discovering, .connecting: "arrow.triangle.2.circlepath"
         case .active: "location.circle.fill"
         case .stopping: "stop.circle"
         case .failed: "exclamationmark.triangle.fill"
@@ -231,7 +218,7 @@ struct ConnectionHealthView: View {
     private var sessionColor: Color {
         switch appModel.deviceSession.phase {
         case .idle: .secondary
-        case .openingTunnel, .discovering, .connecting, .stopping: .blue
+        case .discovering, .connecting, .stopping: .blue
         case .active: .green
         case .failed: .red
         }
@@ -321,7 +308,7 @@ struct ConnectionHealthView: View {
         虚拟外设：\(appModel.virtualPathAvailable ? "可用" : "不可用")
         MFi 凭据：\(appModel.mfiLoadError ?? "已加载")
         配对状态：\(pairingValue)
-        \(provider.name)：\(localDevVPNValue)
+        \(linkName)：\(localDevVPNValue)
         会话状态：\(sessionValue)
         当前地点：\(activeTarget?.name ?? "无")
         坐标：\(coordinatesValue)

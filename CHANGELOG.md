@@ -1,6 +1,24 @@
 # 更新日志
 
-本文件记录 wloc for iOS 的重要变更。
+本文件记录 wloc / MLoc for iOS 的重要变更。
+
+## [1.5] — Build 44（novpn 免 VPN 分支）
+
+基于 1.3（Build 38）的 `novpn` 分支：彻底去掉回环 VPN 隧道依赖，改用 ldprobe 式的本机 IPv4 直连。
+
+### 变更
+
+- **移除隧道扩展与依赖** —— 删除 `WlocTunnel.appex`、`TunnelShared`、Go gs-loc MITM 代理与预编译静态库，以及 `TunnelProvider` / `LocalTunnelController` / `LocalTunnelView` / `TunnelIntents` / `MobileDataGuidanceView`；不再需要 `packet-tunnel-provider`、`allow-vpn` 等任何 entitlements，也不再依赖 LocalDevVPN 或与其它 VPN 抢占槽位
+- **ldprobe 免回环传输** —— Rust 配对引擎新增 `ldprobe.rs`：所有 TCP 连接改为 `AF_INET6` + `IPV6_V6ONLY=0` + `IPV6_BOUND_IF=lo0`，绑定并连接 `::ffff:<本机 IPv4>`（回退 `::ffff:0.0.0.0`），依次尝试源地址绑定、不绑定、目的 0.0.0.0 三种组合
+- **本机 IPv4 选择** —— Swift 侧新增 `LDProbeLink`，与 Rust 一致地过滤接口：优先 `en0`（Wi‑Fi），其次 `bridge100`（个人热点），排除回环 / 点对点 / 蜂窝 / 隧道接口；找不到可用接口时给出明确提示
+- **会话状态机精简** —— 移除 `.openingTunnel` 阶段与移动数据引导流程；会话直接进入发现 / 连接；连接状态页与「连接检查」保留，改为检查免 VPN 直连的可达性
+- **工程与标识** —— 工程移除 WlocTunnel target，部署目标保持 iOS 27.0，版本号 1.5（Build 44），Bundle ID 跟随主线的 `com.huami.mloc`，显示名 `MLoc`；新增 GitHub Actions 工作流 `.github/workflows/build-novpn.yml` 自动编译 Rust、归档、打包并发布未签名 IPA
+
+### 前提与已知限制
+
+- 需要连接 **Wi‑Fi**，或在蜂窝网络下**开启个人热点**（产生 `172.20.10.1` 的 `bridge100`）；纯蜂窝或飞行模式不可用
+- 不再输出 gs-loc MITM 方案，定位模拟走配对引擎的 Remote Pairing / RSD / DVT `LocationSimulation`（需要配对记录，或包内带有 MFi 凭据走虚拟外设）
+- ldprobe 路径属于研究性利用，实际可达性以真机与系统版本为准
 
 ## [1.3] — Build 38
 

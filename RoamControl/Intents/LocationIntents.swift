@@ -72,7 +72,7 @@ struct StartLocationSimulationIntent: AppIntent {
             switch phase {
             case .active, .failed:
                 return true
-            case .idle, .openingTunnel, .discovering, .connecting, .stopping:
+            case .idle, .discovering, .connecting, .stopping:
                 return false
             }
         }
@@ -98,7 +98,7 @@ struct RestoreRealLocationIntent: AppIntent {
     )
 
     /// 取消正在运行的会话不需要重新发现设备，因此可以后台静默完成。
-    /// 但会话已中断时需要重连隧道，那条路仍要回到前台。
+    /// 但会话已中断时需要重新连接本机配对服务，那条路仍要回到前台。
     static var openAppWhenRun = false
 
     @MainActor
@@ -106,7 +106,7 @@ struct RestoreRealLocationIntent: AppIntent {
         let model = AppModel.shared
         await ensurePairingStatusLoaded(model)
 
-        // 会话已中断时，清除模拟位置要重连隧道，而重连依赖本地网络发现，
+        // 会话已中断时，清除模拟位置要重新连接本机配对服务，而重连依赖本地网络发现，
         // 后台做不到，只能提示回到应用里操作。
         if model.interruptedSession != nil {
             throw LocationIntentError.needsForeground("上次会话已中断，需要重连才能清除模拟位置。")
@@ -121,7 +121,7 @@ struct RestoreRealLocationIntent: AppIntent {
             switch phase {
             case .idle, .failed:
                 return true
-            case .active, .openingTunnel, .discovering, .connecting, .stopping:
+            case .active, .discovering, .connecting, .stopping:
                 return false
             }
         }
@@ -140,8 +140,7 @@ struct RestoreRealLocationIntent: AppIntent {
 /// 当前是否正在模拟位置。
 ///
 /// 快捷指令做一键切换时用它分支：读的是 wloc 自己的会话状态，而不是 VPN 的连接
-/// 状态。「获取当前 VPN」拿不到 `NETunnelProviderManager` 配置的实时连接状态——
-/// 内置隧道明明连着，它也报未连接，据此判断会一直走设置位置那条路。
+/// 状态。免 VPN 模式下 wloc 本来就不建立 VPN，读取应用内状态才是可靠的判断依据。
 struct LocationSimulationStateIntent: AppIntent {
     static var title: LocalizedStringResource = "是否正在模拟位置"
 

@@ -4,10 +4,7 @@ DEVELOPMENT_TEAM =
 ROAMCONTROL_TELEMETRY_APP_ID =
 ROAMCONTROL_TELEMETRY_NAMESPACE =
 
-// 隧道功能所需的 entitlements 默认不启用：它要求 Network Extension 权限，
-// 免费开发者证书拿不到，默认置空可保证任何人 clone 下来都能构建。
-// 用付费或企业证书构建隧道版时，在 Local.private.xcconfig 里指向实际文件。
-WLOC_APP_ENTITLEMENTS =
-WLOC_TUNNEL_ENTITLEMENTS =
+// 免 VPN（novpn）版本不需要任何 entitlements：不使用 Network Extension / VPN 权限，
+// 不连接 LocalDevVPN，也不依赖任何回环隧道扩展。普通免费 Apple ID 自签即可构建。
 
 #include? "Local.private.xcconfig"

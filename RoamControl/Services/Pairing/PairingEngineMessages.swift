@@ -61,10 +61,10 @@ enum PairingEngineMessages {
         "The iPhone could not create its secure tunnel."
     ]
 
-    /// 隧道在界面上的称呼随版本变化，所以表要在取用时构造。
+    /// 免 VPN 直连在界面上的称呼。
     /// 只有出错时才会走到这里，构造一张四十来项的字典无所谓。
     private static var table: [String: String] {
-        let tunnel = TunnelProvider.current.name
+        let tunnel = "免 VPN 直连"
 
         return [
             // MARK: 取消与正常停止

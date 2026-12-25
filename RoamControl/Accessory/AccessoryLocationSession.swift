@@ -642,7 +642,7 @@ public final class AccessoryLocationSession {
                 snapshot.authenticated = false
                 snapshot.activeSentences = []
                 snapshot.packetsAcknowledged = cumulativePackets
-                snapshot.lastError = "隧道中断，\(String(format: "%.1f", delay)) 秒后自动重连（第 \(reconnectAttempt) 次）"
+                snapshot.lastError = "连接中断，\(String(format: "%.1f", delay)) 秒后自动重连（第 \(reconnectAttempt) 次）"
                 onSnapshot(snapshot)
                 emitEvent("reconnecting", details: ["attempt": reconnectAttempt, "delay_s": delay, "reason": err], isError: true)
                 sleepCancellable(delay, deadline: overallDeadline)

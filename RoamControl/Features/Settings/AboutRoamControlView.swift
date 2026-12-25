@@ -25,6 +25,11 @@ struct AboutRoamControlView: View {
 
                     Link("Reloc（虚拟外设方法，by huami）", destination: URL(string: "https://github.com/huami1314/Reloc")!)
                     Link("Reloc（原始仓库，Reukix）", destination: URL(string: "https://github.com/Reukix/Reloc")!)
+
+                    Text("免回环 / 免 VPN 的本机配对服务直连：参考 zhosix/ldprobe 的探测思路（AF_INET6 + IPV6_V6ONLY=0 + IPV6_BOUND_IF=lo0，连接本机 IPv4 映射地址），让沙盒内的应用无需隧道扩展即可访问本机 lockdownd / RSD。")
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Link("ldprobe（免回环探测）", destination: URL(string: "https://github.com/zhosix/ldprobe")!)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -205,7 +210,7 @@ struct AboutRoamControlView: View {
                 guideRow(
                     "配对与连接",
                     symbol: "iphone.and.arrow.forward",
-                    text: appModel.virtualPathAvailable ? "当前无需配对，安装后即可使用。" : "配对这台 iPhone（仅需一次），以便 wloc 能通过\(TunnelProvider.current.inlineName)识别它。"
+                    text: appModel.virtualPathAvailable ? "当前无需配对，安装后即可使用。" : "配对这台 iPhone（仅需一次），再连接 Wi‑Fi 或在蜂窝网络下开启个人热点，即可免 VPN 直连本机配对服务。"
                 )
                 guideRow(
                     "连接状态",
@@ -281,16 +286,14 @@ struct AboutRoamControlView: View {
 
     private var startSimulationText: String {
         let base = "开始将所选地点上报为这台 iPhone 的位置。"
-        return appModel.virtualPathAvailable ? base : base + TunnelProvider.current.mustBeReadyHint
+        return appModel.virtualPathAvailable
+            ? base
+            : base + "开始前请连接 Wi‑Fi，或在蜂窝网络下开启个人热点。"
     }
 
-    /// 未配置虚拟外设时，第二步取决于隧道由谁提供。
+    /// 未配置虚拟外设时，第二步：免 VPN 模式要求存在本机可用的非回环 IPv4 接口。
     private var tunnelStepText: String {
-        switch TunnelProvider.current {
-        case .builtIn: "启用本机隧道（wloc 自带，不必装别的应用）。"
-        case .localDevVPN: "连接 LocalDevVPN。"
-        case .proxyApp: "开启提供隧道的代理应用。"
-        }
+        "连接 Wi‑Fi，或在蜂窝网络下开启个人热点（会创建 172.20.10.1 的本地网桥）。"
     }
 
     private var workingPrincipleFooter: String {
@@ -298,14 +301,7 @@ struct AboutRoamControlView: View {
         if appModel.virtualPathAvailable {
             return base + "位置通过虚拟外设直接注入本机，不需要配对记录、VPN 或代理工具。"
         }
-        switch TunnelProvider.current {
-        case .builtIn:
-            return base + "需要 wloc 自带的本机隧道提供回环连接。"
-        case .localDevVPN:
-            return base + "需要 LocalDevVPN 提供回环连接。"
-        case .proxyApp:
-            return base + "需要代理应用把 10.7.0.1 配成回环地址，由它提供隧道。"
-        }
+        return base + "免 VPN 模式通过本机可用的非回环 IPv4 接口（Wi‑Fi 或个人热点）访问本机配对服务与位置模拟引擎，不需要安装 LocalDevVPN、不需要 VPN 配置，也不需要网络扩展。"
     }
 
     private func stepRow(_ number: Int, _ text: String) -> some View {

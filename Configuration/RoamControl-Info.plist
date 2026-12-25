@@ -12,7 +12,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>wloc</string>
+	<string>MLoc</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -55,14 +55,10 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<!-- 只用 Apple 自家加密（CryptoKit 签名、系统 TLS），隧道为回环隧道
-	     无自研加密，属豁免情形；声明后上传 TestFlight 不必再手答出口合规。 -->
+	<!-- 只用 Apple 自家加密（CryptoKit 签名、系统 TLS）与标准协议，无自研加密，
+	     属豁免情形；声明后上传 TestFlight 不必再手答出口合规。 -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>localdevvpn</string>
-	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBonjourServices</key>
@@ -71,11 +67,11 @@
 		<string>_remotepairing._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>wloc uses the local network to securely pair with and control this iPhone through LocalDevVPN.</string>
+	<string>MLoc 需要访问本地网络，以便免 VPN 直接连接这台 iPhone 上的配对服务与位置模拟引擎（Wi‑Fi 或个人热点）。不会连接任何外部服务器。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>wloc uses your location to show and recenter on your real position after a location session stops, and to show the weather where you are.</string>
+	<string>MLoc 使用你的位置，以便在位置模拟停止后显示并回到你的真实位置，以及显示你所在地的天气。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>wloc keeps a low-power location session alive so the simulated location stays active while you switch to other apps.</string>
+	<string>MLoc 在后台保持低功耗位置会话，以便切换到其他应用时模拟位置仍然生效。</string>
 	<key>RoamControlBuildTimestamp</key>
 	<string>$(ROAMCONTROL_BUILD_TIMESTAMP)</string>
 	<key>RoamControlTelemetryAppID</key>

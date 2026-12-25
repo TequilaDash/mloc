@@ -7,18 +7,11 @@ import UIKit
 
 enum DeviceSessionPhase: Equatable {
     case idle
-    case openingTunnel
     case discovering
     case connecting
     case active(LocationTarget)
     case stopping
     case failed(String)
-}
-
-enum MobileDataGuidance: Equatable {
-    case connectionHelp
-    case turnOff
-    case turnBackOn
 }
 
 enum ActiveLocationUpdateResult: Equatable {
@@ -39,11 +32,11 @@ final class LocalDeviceSessionCoordinator: NSObject {
         let port: UInt16
         let identifier: String
         let authTag: String
-        /// 设备解析出的全部对端地址（LocalDevVPN 下含 10.7.0.1 + IPv6 等），掉线时逐个切换。
+        /// 设备解析出的全部对端地址，掉线时逐个切换（仅保留 IPv4）。
         var addresses: [String] = []
     }
 
-    /// 从 Bonjour 解析结果取出全部数值 IP（IPv4/IPv6），用于掉线换地址恢复。
+    /// 从 Bonjour 解析结果取出全部数值 IP（IPv4/IPv6）。
     private static func peerAddresses(from service: NetService) -> [String] {
         var result: [String] = []
         for data in service.addresses ?? [] {
@@ -68,67 +61,47 @@ final class LocalDeviceSessionCoordinator: NSObject {
         return result
     }
 
-    private static let defaultPeerAddress = "10.7.0.1"
-    private static let enableURL = URL(string: "localdevvpn://enable?scheme=roamcontrol")!
-
-    /// 会话要连的对端地址。
+    /// 本次会话按顺序尝试的对端地址。
     ///
-    /// 隧道版可以在设置里改两端地址（为了把地址让给别的 sideload 工具），改过之后
-    /// 就不能再按写死的 10.7.0.1 去探测，否则永远探不到。标准版仍按 LocalDevVPN
-    /// 的约定值。
-    private var tunnelPeerAddress: String {
-        guard LocalTunnelController.isBundled else { return Self.defaultPeerAddress }
-        return CIDREndpoint(LocalTunnelController.shared.peerAddress)?.ip
-            ?? Self.defaultPeerAddress
-    }
-
-    /// 本次会话按顺序尝试的对端地址：首选隧道地址（10.7.0.1，代理反射也靠它），其后是
-    /// Bonjour 解析出的其他地址（LocalDevVPN 下的 IPv6 等备用路径）。相机杀掉当前路径时
-    /// 换下一个恢复；代理场景解析不出可用备选，列表只剩 10.7.0.1，行为与此前一致。
+    /// 免 VPN 模式下不再需要 10.7.0.1 回环隧道：首选本机可用于回环投递的 IPv4
+    /// （Wi‑Fi en0，其次个人热点 bridge100），由 Rust 侧的 ldprobe 双栈 lo0 socket 连接；
+    /// 其后附带 Bonjour 解析出的其他 IPv4 作备用。相机等应用杀掉当前连接时换下一个恢复。
     private var candidatePeerAddresses: [String] {
-        var list = [tunnelPeerAddress]
+        var list = LDProbeLink.localIPv4Candidates()
+        if list.isEmpty, let fallback = resolvedService?.addresses.first {
+            list.append(fallback)
+        }
         for addr in resolvedService?.addresses ?? [] where !list.contains(addr) {
-            list.append(addr)
+            if !addr.contains(":") {
+                list.append(addr)
+            }
         }
         return list
+    }
+
+    private var preferredPeerAddress: String {
+        LDProbeLink.preferredLocalIPv4 ?? resolvedService?.addresses.first ?? "127.0.0.1"
     }
 
     private(set) var phase: DeviceSessionPhase = .idle {
         didSet {
             onPhaseChange?(phase)
-            releaseTunnelIfSessionEnded()
         }
     }
-    private(set) var mobileDataGuidance: MobileDataGuidance?
 
     var onPhaseChange: ((DeviceSessionPhase) -> Void)?
 
     private let browser = NetServiceBrowser()
-    private let wifiPathMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
-    private let wifiPathMonitorQueue = DispatchQueue(
-        label: "com.yu9191.wloc.wifi-path",
-        qos: .utility
-    )
     private let serviceProbeQueue = DispatchQueue(
-        label: "com.yu9191.wloc.service-probe",
+        label: "com.huami.mloc.service-probe",
         qos: .userInitiated
     )
     private var discoveredServices: [NetService] = []
     private var discoveryTimeout: Task<Void, Never>?
-    private var automaticDiscoveryTask: Task<Void, Never>?
-    private var networkDecisionTask: Task<Void, Never>?
-    private var mobileDataDiscoveryLoopTask: Task<Void, Never>?
-    private var mobileDataGuidanceDelay: Task<Void, Never>?
-    private var tunnelProbeTask: Task<Void, Never>?
-    private var tunnelReturnTimeout: Task<Void, Never>?
     private var pendingSession: PendingSession?
     private var resolvedService: RemotePairingService?
     private var sawNonMatchingService = false
     private var isDiscoveringServices = false
-    private var hasRequestedTunnelThisAttempt = false
-    private var wifiPathStatusIsKnown = false
-    private var isWiFiPathSatisfied = false
-    private var isMobileDataStartupMode = false
     private var serviceProbeConnection: NWConnection?
     private var serviceProbeTimeout: Task<Void, Never>?
     private var serviceProbeRetryTask: Task<Void, Never>?
@@ -138,7 +111,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
     private var activeRunIdentifier: UUID?
     /// 下发坐标时施加的随机扰动半径，单位为米。0 表示关闭。
     var jitterRadiusMetres: Double = 0
-    /// 虚拟外设路径（CoreAccessories iAP2，无需 VPN/配对记录）。
+    /// 虚拟外设路径（CoreAccessories iAP2，无需配对记录）。
     var mfiSigner: RLMFiSigner?
     /// 虚拟外设认证通过后是否请求导航级定位（更耗电）。下次开始模拟时生效。
     var keepsNavigationSubscription = false
@@ -156,7 +129,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
     private var locationReconnectAttempts = 0
     private var locationReconnectTask: Task<Void, Never>?
     private static let maxLocationReconnectAttempts = 30
-    /// 当前使用的对端地址在候选列表中的下标（0 = 首选隧道地址 10.7.0.1）。
+    /// 当前使用的对端地址在候选列表中的下标（0 = 本机首选 IPv4）。
     private var resolvedPeerAddressIndex = 0
     private var cancellationRequested = false
     private var pendingFailureMessage: String?
@@ -165,19 +138,11 @@ final class LocalDeviceSessionCoordinator: NSObject {
         super.init()
         browser.delegate = self
         browser.includesPeerToPeer = true
-        wifiPathMonitor.pathUpdateHandler = { [weak self] path in
-            let isSatisfied = path.status == .satisfied
-            Task { @MainActor [weak self] in
-                self?.wifiPathStatusIsKnown = true
-                self?.isWiFiPathSatisfied = isSatisfied
-            }
-        }
-        wifiPathMonitor.start(queue: wifiPathMonitorQueue)
     }
 
     var isBusy: Bool {
         switch phase {
-        case .openingTunnel, .discovering, .connecting, .stopping:
+        case .discovering, .connecting, .stopping:
             true
         case .idle, .active, .failed:
             false
@@ -192,9 +157,6 @@ final class LocalDeviceSessionCoordinator: NSObject {
 #else
         cancellationRequested = false
         pendingFailureMessage = nil
-        mobileDataGuidance = nil
-        hasRequestedTunnelThisAttempt = false
-        isMobileDataStartupMode = false
         pendingSession = PendingSession(pairingRecord: pairingRecord, target: target)
         resolvedService = nil
         phase = .discovering
@@ -202,7 +164,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
 #endif
     }
 
-    /// 通过 CoreAccessories 虚拟外设发送位置，无需 VPN/隧道/配对记录。
+    /// 通过 CoreAccessories 虚拟外设发送位置，无需配对记录或 VPN。
     func startVirtual(target: LocationTarget) {
         guard !workerIsRunning, !isBusy else { return }
         guard let mfiSigner else {
@@ -214,7 +176,6 @@ final class LocalDeviceSessionCoordinator: NSObject {
 #else
         cancellationRequested = false
         pendingFailureMessage = nil
-        mobileDataGuidance = nil
 
         let converted = CoordinateConverter.coordinateForDevice(
             latitude: target.latitude,
@@ -281,21 +242,6 @@ final class LocalDeviceSessionCoordinator: NSObject {
         }
     }
 
-    func handleOpenURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "roamcontrol" else { return }
-        guard pendingSession != nil else { return }
-        guard phase == .openingTunnel || phase == .discovering else { return }
-
-        tunnelReturnTimeout?.cancel()
-        tunnelReturnTimeout = nil
-        guard mobileDataGuidance != .turnOff else { return }
-        if isMobileDataStartupMode {
-            enterMobileDataGuidance()
-        } else {
-            beginDiscovery(showConnectionHelpIfUnavailable: true)
-        }
-    }
-
     @discardableResult
     func updateLocation(_ target: LocationTarget) -> ActiveLocationUpdateResult {
         guard workerIsRunning, case .active = phase, let pendingSession else { return .unavailable }
@@ -339,110 +285,20 @@ final class LocalDeviceSessionCoordinator: NSObject {
         return .updated
     }
 
-    /// 用户在引导弹窗里主动要求启用隧道。
-    func enableTunnel() {
-#if !targetEnvironment(simulator)
-        if pendingSession != nil, !workerIsRunning {
-            enableTunnelForPendingSession()
-            return
-        }
-
-        // 没有待处理会话时只把隧道拉起来。代理应用提供隧道时无人可唤起——
-        // 它本来就该常驻运行，这里什么也不做。
-        guard TunnelProvider.current == .builtIn else {
-            if TunnelProvider.current.needsExternalLaunch {
-                openExternalTunnelApp()
-            }
-            return
-        }
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let controller = LocalTunnelController.shared
-            await controller.prepare()
-            if controller.status == .notConfigured, !self.isApplicationActive {
-                self.fail(TunnelProvider.builtIn.initialSetupGuidance)
-                return
-            }
-            _ = await controller.startAndWait()
-        }
-#endif
-    }
-
-    func dismissMobileDataGuidance() {
-        mobileDataGuidance = nil
-    }
-
-    func confirmMobileDataIsOff() {
-        guard mobileDataGuidance == .turnOff else { return }
-        guard pendingSession != nil else {
-            // 会话已失效时若静默返回，用户只会看到一个点了毫无反应的按钮。
-            fail("位置会话已中断，请重新点按「开始位置模拟」。")
-            return
-        }
-        automaticDiscoveryTask?.cancel()
-        mobileDataDiscoveryLoopTask?.cancel()
-        mobileDataDiscoveryLoopTask = nil
-        automaticDiscoveryTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(750))
-            guard !Task.isCancelled, let self else { return }
-            self.automaticDiscoveryTask = nil
-            self.startMobileDataDiscoveryLoop()
-        }
-    }
-
-    func useMobileDataGuidance() {
-        guard mobileDataGuidance == .connectionHelp, pendingSession != nil else { return }
-        isMobileDataStartupMode = true
-        enterMobileDataGuidance()
-    }
-
-    func retryConnection() {
-        guard mobileDataGuidance == .connectionHelp, pendingSession != nil else { return }
-        mobileDataGuidance = nil
-        resolvedService = nil
-        beginDiscovery(showConnectionHelpIfUnavailable: true)
-    }
-
     func appDidBecomeActive() {
-        if
-            phase == .openingTunnel,
-            pendingSession != nil,
-            !workerIsRunning
-        {
-            automaticDiscoveryTask?.cancel()
-            automaticDiscoveryTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(900))
-                guard
-                    !Task.isCancelled,
-                    let self,
-                    self.pendingSession != nil,
-                    self.phase == .openingTunnel,
-                    !self.workerIsRunning
-                else { return }
-
-                self.automaticDiscoveryTask = nil
-                if self.isMobileDataStartupMode {
-                    self.enterMobileDataGuidance()
-                } else {
-                    self.beginDiscovery(showConnectionHelpIfUnavailable: true)
-                }
-            }
+        guard pendingSession != nil, !workerIsRunning, phase == .discovering, !isDiscoveringServices else {
             return
         }
-
-        guard mobileDataGuidance == .turnOff else { return }
-        startMobileDataDiscoveryLoop()
+        beginDiscovery()
     }
 
     func stop() {
-        mobileDataGuidance = nil
         locationReconnectTask?.cancel()
         locationReconnectTask = nil
         switch phase {
         case .idle:
             return
-        case .openingTunnel, .discovering:
+        case .discovering:
             cancellationRequested = true
             cleanupDiscovery()
             clearPendingSession()
@@ -477,11 +333,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
         }
     }
 
-    private func beginDiscovery(
-        reportTimeout: Bool = true,
-        enableTunnelIfUnavailable: Bool = false,
-        showConnectionHelpIfUnavailable: Bool = false
-    ) {
+    private func beginDiscovery(reportTimeout: Bool = true) {
         cleanupDiscovery()
         sawNonMatchingService = false
         isDiscoveringServices = true
@@ -489,47 +341,14 @@ final class LocalDeviceSessionCoordinator: NSObject {
         browser.delegate = self
         browser.searchForServices(ofType: "_remotepairing._tcp.", inDomain: "local.")
 
-        if showConnectionHelpIfUnavailable {
-            mobileDataGuidanceDelay = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(5))
-                guard
-                    !Task.isCancelled,
-                    let self,
-                    self.pendingSession != nil,
-                    self.phase == .discovering,
-                    !self.workerIsRunning,
-                    self.resolvedService == nil
-                else { return }
-                self.mobileDataGuidance = .connectionHelp
-            }
-        }
-
-        if enableTunnelIfUnavailable {
-            tunnelProbeTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(2.5))
-                guard
-                    !Task.isCancelled,
-                    let self,
-                    self.pendingSession != nil,
-                    self.phase == .discovering,
-                    !self.workerIsRunning,
-                    self.resolvedService == nil
-                else { return }
-
-                self.tunnelProbeTask = nil
-                self.enableTunnelForPendingSession()
-            }
-        }
-
         if reportTimeout {
             discoveryTimeout = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(30))
                 guard let self, self.phase == .discovering else { return }
-                let provider = TunnelProvider.current
                 if self.sawNonMatchingService {
-                    self.fail(provider.staleBroadcastFailure)
+                    self.fail("wloc 发现了已过期的设备广播。请关闭再打开 Wi‑Fi 或热点后重试。")
                 } else {
-                    self.fail(provider.discoveryFailure)
+                    self.fail("wloc 找不到这台 iPhone 的配对服务。请确认已配对并处于同一本地网络，且在「设置 › 隐私与安全性 › 本地网络」中允许 wloc。")
                 }
             }
         }
@@ -598,14 +417,14 @@ final class LocalDeviceSessionCoordinator: NSObject {
         }
         phase = .connecting
         // 不用系统的持续处理后台任务（strategy=.fail 到期会在灵动岛显示失败）；
-        // 由 CLLocationManager 后台模式（BackgroundKeepAlive）持续保活，与 WrapPin 一致。
+        // 由 CLLocationManager 后台模式（BackgroundKeepAlive）持续保活。
         beginLocationSession()
     }
 
     private func beginLocationSession() {
         guard phase == .connecting, !workerIsRunning else { return }
         // 主保活是 CLLocationManager 后台模式（BackgroundKeepAlive）；另起一个普通后台任务
-        // 兜底约三十秒。不用系统的持续处理后台任务：strategy=.fail 到期会在灵动岛显示失败。
+        // 兜底约三十秒。不用系统的持续处理任务：strategy=.fail 到期会在灵动岛显示失败。
         beginLegacyBackgroundTask()
         runNativeLocationSession()
     }
@@ -649,7 +468,9 @@ final class LocalDeviceSessionCoordinator: NSObject {
         let pairingRecord = pendingSession.pairingRecord
         let target = pendingSession.target
         let candidates = candidatePeerAddresses
-        let peerAddressString = candidates[min(resolvedPeerAddressIndex, candidates.count - 1)]
+        let peerAddressString = candidates.isEmpty
+            ? "127.0.0.1"
+            : candidates[min(resolvedPeerAddressIndex, candidates.count - 1)]
         let jitterRadius = jitterRadiusMetres
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -725,12 +546,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
         locationReconnectAttempts = 0
         // 成功连上就把地址轮换归零，否则每开一次相机掉线就 +1，几次后候选地址耗尽直接失败。
         resolvedPeerAddressIndex = 0
-        mobileDataDiscoveryLoopTask?.cancel()
-        mobileDataDiscoveryLoopTask = nil
         phase = .active(target)
-        if mobileDataGuidance == .turnOff {
-            mobileDataGuidance = .turnBackOn
-        }
     }
 
     private func nativeLocationFinished(
@@ -745,7 +561,6 @@ final class LocalDeviceSessionCoordinator: NSObject {
 
         if let pendingFailureMessage {
             self.pendingFailureMessage = nil
-            mobileDataGuidance = nil
             clearPendingSession()
             phase = .failed(pendingFailureMessage)
             finishBackgroundTask(success: false)
@@ -764,7 +579,6 @@ final class LocalDeviceSessionCoordinator: NSObject {
 
         switch outcome {
         case .success:
-            mobileDataGuidance = nil
             clearPendingSession()
             phase = .idle
             finishBackgroundTask(success: true)
@@ -772,23 +586,8 @@ final class LocalDeviceSessionCoordinator: NSObject {
         case .failure(let rawMessage):
             let failure = PairingEngineMessages.localized(rawMessage)
 
-            if failure.kind == .tunnelNotReady {
-                resolvedService = nil
-                finishBackgroundTask(success: false)
-                releaseBackgroundKeepAlive()
-                if isMobileDataStartupMode {
-                    enterMobileDataGuidance()
-                } else if hasRequestedTunnelThisAttempt {
-                    phase = .discovering
-                    mobileDataGuidance = .connectionHelp
-                } else {
-                    enableTunnelForPendingSession()
-                }
-                return
-            }
-
             // 相机等应用短暂占用 GPS 会顶断 DVT 模拟会话。会话原本已生效、用户没主动停、
-            // 隧道与服务仍在，就延迟自动重连（和上游/Locus 一致），重连间隙不释放保活。
+            // 服务仍在，就延迟自动重连，重连间隙不释放保活。
             // 相机会杀掉当前对端地址的连接，有备用地址时轮换一个往往更快接上；最多重试
             // maxLocationReconnectAttempts 次（约两分钟），成功即在 nativeLocationStarted 清零。
             if case .active = phase,
@@ -804,9 +603,8 @@ final class LocalDeviceSessionCoordinator: NSObject {
                 return
             }
 
-            mobileDataGuidance = nil
             clearPendingSession()
-            phase = .failed(annotated(failure))
+            phase = .failed(failure.text)
             finishBackgroundTask(success: false)
             releaseBackgroundKeepAlive()
         }
@@ -826,22 +624,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
         }
     }
 
-    /// 连不上这一类失败，多补一句提醒。
-    ///
-    /// 代理类应用拿着默认路由时，去对端地址的连接会被它接走，握手对上的不是真正的
-    /// 配对服务，报出来却是一句「拒绝了已保存的配对会话」，看不出真因。iOS 同时
-    /// 只允许一条 VPN 生效，而应用管不了别人的 VPN，只能提醒用户自己断开。
-    private func annotated(_ failure: PairingEngineMessages.Localized) -> String {
-        guard failure.kind == .unreachable else { return failure.text }
-        // 隧道本来就由代理提供时不能这么提示——让人去断开代理正好是反的。
-        guard TunnelProvider.current != .proxyApp else { return failure.text }
-        return failure.text + "\n\n" + TunnelProvider.otherVPNHint
-    }
-
     private func fail(_ message: String) {
-        tunnelReturnTimeout?.cancel()
-        tunnelReturnTimeout = nil
-        mobileDataGuidance = nil
         cleanupDiscovery()
 
         if workerIsRunning, let activeSession {
@@ -860,10 +643,6 @@ final class LocalDeviceSessionCoordinator: NSObject {
         cleanupServiceProbe()
         discoveryTimeout?.cancel()
         discoveryTimeout = nil
-        mobileDataGuidanceDelay?.cancel()
-        mobileDataGuidanceDelay = nil
-        tunnelProbeTask?.cancel()
-        tunnelProbeTask = nil
         browser.stop()
 
         for service in discoveredServices {
@@ -888,7 +667,7 @@ final class LocalDeviceSessionCoordinator: NSObject {
 
         serviceProbeAttemptCount += 1
         let connection = NWConnection(
-            host: NWEndpoint.Host(tunnelPeerAddress),
+            host: NWEndpoint.Host(preferredPeerAddress),
             port: port,
             using: .tcp
         )
@@ -942,30 +721,18 @@ final class LocalDeviceSessionCoordinator: NSObject {
         if reachable {
             serviceProbeAttemptCount = 0
             resolvedService = service
-            mobileDataDiscoveryLoopTask?.cancel()
-            mobileDataDiscoveryLoopTask = nil
-            if mobileDataGuidance == .connectionHelp {
-                mobileDataGuidance = nil
-            }
             cleanupDiscovery()
             submitLocationTask()
             return
         }
 
-        if isMobileDataStartupMode {
-            serviceProbeAttemptCount = 0
-            return
-        }
-
-        if !hasRequestedTunnelThisAttempt {
-            serviceProbeAttemptCount = 0
-            enableTunnelForPendingSession()
-            return
-        }
-
         guard serviceProbeAttemptCount < 3 else {
             serviceProbeAttemptCount = 0
-            mobileDataGuidance = .connectionHelp
+            if LDProbeLink.preferredLocalIPv4 == nil {
+                fail(LDProbeLink.noInterfaceMessage)
+            } else {
+                fail("这台 iPhone 的配对服务暂时不可达。请确认已连接 Wi‑Fi 或开启个人热点后重试。")
+            }
             return
         }
 
@@ -994,19 +761,9 @@ final class LocalDeviceSessionCoordinator: NSObject {
         locationReconnectTask = nil
         locationReconnectAttempts = 0
         resolvedPeerAddressIndex = 0
-        automaticDiscoveryTask?.cancel()
-        automaticDiscoveryTask = nil
-        networkDecisionTask?.cancel()
-        networkDecisionTask = nil
-        mobileDataDiscoveryLoopTask?.cancel()
-        mobileDataDiscoveryLoopTask = nil
-        tunnelReturnTimeout?.cancel()
-        tunnelReturnTimeout = nil
         cleanupDiscovery()
         pendingSession = nil
         resolvedService = nil
-        hasRequestedTunnelThisAttempt = false
-        isMobileDataStartupMode = false
         // 若虚拟会话还在跑（如 fail() 路径），先停再清；
         // 回调若再次触发 handleAccessorySnapshot，accessorySession 已 nil 会提前返回。
         accessorySession?.stop()
@@ -1036,216 +793,13 @@ final class LocalDeviceSessionCoordinator: NSObject {
         BackgroundKeepAlive.shared.release()
     }
 
-    /// 由快捷指令在后台触发时，唤起其他应用与显示引导都做不到，
-    /// 只能直接尝试发现。
-    private var isApplicationActive: Bool {
-        UIApplication.shared.applicationState == .active
-    }
-
     private func routeStartupForCurrentNetwork() {
-        networkDecisionTask?.cancel()
-        networkDecisionTask = nil
-        mobileDataGuidance = nil
-
-        // 后台没有可交互界面，移动数据引导那条路走不通，统一直接发现。
-        guard isApplicationActive else {
-            beginDiscovery(reportTimeout: true)
+        guard LDProbeLink.preferredLocalIPv4 != nil else {
+            fail(LDProbeLink.noInterfaceMessage)
             return
         }
-
-        if wifiPathStatusIsKnown {
-            if isWiFiPathSatisfied {
-                beginDiscovery(enableTunnelIfUnavailable: true)
-            } else {
-                isMobileDataStartupMode = true
-                enableTunnelForPendingSession()
-            }
-            return
-        }
-
-        networkDecisionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard
-                !Task.isCancelled,
-                let self,
-                self.pendingSession != nil,
-                !self.workerIsRunning
-            else { return }
-
-            self.networkDecisionTask = nil
-            if self.wifiPathStatusIsKnown, !self.isWiFiPathSatisfied {
-                self.isMobileDataStartupMode = true
-                self.enableTunnelForPendingSession()
-            } else {
-                self.beginDiscovery(enableTunnelIfUnavailable: true)
-            }
-        }
+        beginDiscovery()
     }
-
-    private func enterMobileDataGuidance() {
-        guard pendingSession != nil, !workerIsRunning else { return }
-        cleanupDiscovery()
-        phase = .discovering
-        mobileDataGuidance = .turnOff
-        startMobileDataDiscoveryLoop()
-    }
-
-    private func startMobileDataDiscoveryLoop() {
-        guard
-            isMobileDataStartupMode,
-            mobileDataGuidance == .turnOff,
-            pendingSession != nil,
-            !workerIsRunning
-        else { return }
-
-        mobileDataDiscoveryLoopTask?.cancel()
-        mobileDataDiscoveryLoopTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                guard
-                    let self,
-                    self.isMobileDataStartupMode,
-                    self.mobileDataGuidance == .turnOff,
-                    self.pendingSession != nil,
-                    !self.workerIsRunning
-                else { return }
-
-                self.resolvedService = nil
-                self.beginDiscovery(reportTimeout: false)
-                try? await Task.sleep(for: .seconds(4))
-            }
-        }
-    }
-
-    private func enableTunnelForPendingSession() {
-#if !targetEnvironment(simulator)
-        guard pendingSession != nil, !workerIsRunning else { return }
-
-        let provider = TunnelProvider.current
-        guard provider == .builtIn else {
-            // 代理应用提供隧道时没有「唤起」这回事——它本来就在跑。找不到设备只
-            // 可能是它没开或没把回环地址配好，交给发现去报超时，别跳到别的应用上。
-            //
-            // 同样因为不跳转，appDidBecomeActive 那条返回路径不会触发，
-            // 移动数据引导得在这里自己接上——否则 5G 下没有本地链路，
-            // 发现只会空转到超时，用户看到的就是一直「正在查找 iPhone」。
-            guard provider.needsExternalLaunch else {
-                if isMobileDataStartupMode {
-                    enterMobileDataGuidance()
-                } else {
-                    beginDiscovery(showConnectionHelpIfUnavailable: true)
-                }
-                return
-            }
-
-            // LocalDevVPN 得跳过去开。后台状态下 iOS 不允许主动打开其他应用，
-            // 硬调只会失败并误报「请先安装 LocalDevVPN」。此时直接尝试发现——
-            // 由快捷指令触发的场景，隧道通常已经由指令自己启用好了。
-            guard isApplicationActive else {
-                beginDiscovery(reportTimeout: true)
-                return
-            }
-
-            beginTunnelPreparation()
-            openExternalTunnelApp()
-            return
-        }
-
-        // 隧道版自己就是隧道的提供方，直接启用：不必跳出应用，后台也能做。
-        beginTunnelPreparation()
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let controller = LocalTunnelController.shared
-            await controller.prepare()
-
-            // 首次建立配置时 saveToPreferences 会弹系统授权框，后台弹不出来。
-            if controller.status == .notConfigured, !self.isApplicationActive {
-                self.fail(TunnelProvider.builtIn.initialSetupGuidance)
-                return
-            }
-
-            // 隧道本来就在跑的话路由早就生效了，不必白等；只有这次是我们拉起来的
-            // 才需要给它留余量，见下面的 sleep。
-            let wasAlreadyRunning = controller.status == .connected
-            let connected = await controller.startForSession()
-            guard
-                self.pendingSession != nil,
-                self.phase == .openingTunnel,
-                !self.workerIsRunning
-            else { return }
-
-            guard connected else {
-                if case .failed(let message) = controller.status {
-                    self.fail(message)
-                } else {
-                    self.fail(
-                        "本机隧道未能在预期时间内连接。\n\n" + TunnelProvider.otherVPNHint
-                    )
-                }
-                return
-            }
-
-            if !wasAlreadyRunning {
-                // 隧道报告已连接不等于路由已经可用。别的 VPN（Surge、ClashMi 一类）
-                // 正在跑时，系统还要先把它拆掉再装这条的路由，这段更久。
-                // 紧接着的探测预算很紧——900 毫秒超时 × 3 次、间隔 650 毫秒，
-                // 四秒左右就会弹出「仍在连接」——不等的话会全部落空。
-                // 快捷指令那条路之所以一直没问题，是因为它在两个动作之间垫了一秒。
-                try? await Task.sleep(for: .milliseconds(2000))
-                guard
-                    self.pendingSession != nil,
-                    self.phase == .openingTunnel,
-                    !self.workerIsRunning
-                else { return }
-            }
-
-            // 没有切换应用，appDidBecomeActive 那条返回路径不会触发，得自己往下走。
-            if self.isMobileDataStartupMode {
-                self.enterMobileDataGuidance()
-            } else {
-                self.beginDiscovery(showConnectionHelpIfUnavailable: true)
-            }
-        }
-#endif
-    }
-
-    /// 会话结束后，把我们自己为它拉起来的隧道关掉。
-    ///
-    /// 挂在 phase 的 didSet 上而不是逐个结束点打补丁——结束路径有十来处
-    /// （stop()、fail()、会话正常收尾、后台任务被拒……），漏一处就会留下一条
-    /// 没人管的 VPN。
-    ///
-    /// 为什么要关：iOS 同时只允许一条 VPN 生效，隧道挂着用户就用不了代理类应用；
-    /// 状态栏也会一直顶着 VPN 图标。用户手动开的隧道不动，判断在
-    /// `LocalTunnelController.stopIfStartedForSession()` 里。
-    private func releaseTunnelIfSessionEnded() {
-        switch phase {
-        case .idle, .failed:
-            LocalTunnelController.shared.stopIfStartedForSession()
-        case .openingTunnel, .discovering, .connecting, .active, .stopping:
-            break
-        }
-    }
-
-    /// 进入「正在准备隧道」阶段，两种提供方共用。
-    private func beginTunnelPreparation() {
-        cleanupDiscovery()
-        mobileDataGuidance = nil
-        hasRequestedTunnelThisAttempt = true
-        phase = .openingTunnel
-    }
-
-    private func openExternalTunnelApp() {
-#if !targetEnvironment(simulator)
-        UIApplication.shared.open(Self.enableURL) { [weak self] opened in
-            guard !opened else { return }
-            Task { @MainActor in
-                self?.fail(TunnelProvider.localDevVPN.initialSetupGuidance)
-            }
-        }
-#endif
-    }
-
 }
 
 extension LocalDeviceSessionCoordinator: NetServiceBrowserDelegate, NetServiceDelegate {

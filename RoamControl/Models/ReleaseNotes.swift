@@ -28,39 +28,29 @@ struct ReleaseNote {
 /// 用户升级后首次打开应用会自动看到一次，之后不再打扰。
 enum ReleaseNotes {
     static let current = ReleaseNote(
-        version: "1.3",
-        build: "38",
-        summary: "这版新增不配对方案和无码配对，支持 iPad，首页也按苹果地图的样子重排了。",
+        version: "1.5",
+        build: "44",
+        summary: "免 VPN 版（novpn）：彻底去掉本机隧道扩展和对 LocalDevVPN / 网络扩展的依赖，改用 ldprobe 的本机 IPv4 直连方式访问本机配对服务。",
         highlights: [
             ReleaseNote.Highlight(
-                symbol: "location.fill",
-                title: "不配对也能用",
-                detail: "首页选点、开始模拟即可，不用配对，也不用开 VPN。目前只支持固定位置，路线、跑步环线和摇杆仍需要配对。"
+                symbol: "wifi",
+                title: "不再需要 VPN 或隧道扩展",
+                detail: "移除 WlocTunnel 网络扩展与 Go MITM 代理，不需要 packet-tunnel-provider / allow-vpn 权限，免费 Apple ID 自签也能完整使用，也不再和其他 VPN 冲突。"
+            ),
+            ReleaseNote.Highlight(
+                symbol: "network",
+                title: "ldprobe 式本机直连",
+                detail: "连接本机配对服务时改用 AF_INET6 + IPV6_V6ONLY=0 + IPV6_BOUND_IF=lo0，并绑定本机 IPv4 映射地址。需要连接 Wi‑Fi，或在蜂窝网络下开启个人热点；纯蜂窝或飞行模式下不可用。"
             ),
             ReleaseNote.Highlight(
                 symbol: "iphone.and.arrow.forward",
-                title: "无码配对",
-                detail: "iOS 27 及以上可用。点「与 wloc 配对」后按系统提示确认，不用输入六位码。原来的配对码方式照常保留。"
+                title: "配对与虚拟外设保留",
+                detail: "设备端配对、RPPairing 文件导入、Remote Pairing / RSD 位置模拟，以及 MFi 凭证的虚拟外设注入都照常可用。"
             ),
             ReleaseNote.Highlight(
-                symbol: "mappin.circle.fill",
-                title: "支持 iPad",
-                detail: "iPad 也能安装使用。首页的卡片和按钮在大屏上限宽，不会铺满整个屏幕。"
-            ),
-            ReleaseNote.Highlight(
-                symbol: "location.fill",
-                title: "首页改成苹果地图式",
-                detail: "搜索栏放在底部，选中地点时才弹出卡片，天气在左上角。"
-            ),
-            ReleaseNote.Highlight(
-                symbol: "hand.tap",
-                title: "红字提示可以关",
-                detail: "「仍在查找你的真实位置」右侧有 ×，6 秒后也会自动收起。停止模拟后不再弹出。"
-            ),
-            ReleaseNote.Highlight(
-                symbol: "checkmark.shield.fill",
-                title: "底层连接库升级",
-                detail: "设备连接用的库升到 0.1.68，配对和隧道相关的上游修复一并带入。界面和用法没有变化。"
+                symbol: "point.forward.to.point.capsulepath",
+                title: "设置页精简",
+                detail: "移除「本机隧道」「隧道来源」「移动数据引导」等入口；连接状态页改为显示免 VPN 直连的可达性检查结果。"
             ),
         ]
     )

@@ -13,6 +13,7 @@ enum ConnectionCheckState: Equatable {
 @Observable
 final class ConnectionDiagnosticsCoordinator: NSObject {
     private let browser = NetServiceBrowser()
+    private let linkName = "免 VPN 直连"
     private var pairingRecord: Data?
     private var discoveredServices: [NetService] = []
     private var timeoutTask: Task<Void, Never>?
@@ -39,7 +40,7 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
         case .active:
             finish(.passed("安全位置会话已激活并正常响应。"))
             return
-        case .openingTunnel, .discovering, .connecting, .stopping:
+        case .discovering, .connecting, .stopping:
             finish(.failed("wloc 正在变更连接。请等待其完成后再次运行检查。"))
             return
         case .idle, .failed:
@@ -47,7 +48,7 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
         }
 
 #if targetEnvironment(simulator)
-        finish(.failed("只能在真机 iPhone 上检查\(TunnelProvider.current.inlineName)的可达性。"))
+        finish(.failed("只能在真机 iPhone 上检查\(linkName)的可达性。"))
 #else
         self.pairingRecord = pairingRecord
         sawNonMatchingService = false
@@ -61,11 +62,11 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
 
             if self.sawNonMatchingService {
                 self.finish(.failed(
-                    "已通过\(TunnelProvider.current.inlineName)发现了设备，但其广播与已配对的 iPhone 不匹配。请将\(TunnelProvider.current.inlineName)关闭再开启后重试。"
+                    "已通过\(linkName)发现了设备，但其广播与已配对的 iPhone 不匹配。请将\(linkName)关闭再开启后重试。"
                 ))
             } else {
                 self.finish(.failed(
-                    "无法通过\(TunnelProvider.current.inlineName)访问这台 iPhone。请确认隧道已连接。使用移动数据时，请短暂打开飞行模式后重新检查。"
+                    "无法通过\(linkName)访问这台 iPhone。请确认已在 Wi‑Fi 下，或在蜂窝网络下开启个人热点后重新检查。"
                 ))
             }
         }
@@ -145,7 +146,7 @@ final class ConnectionDiagnosticsCoordinator: NSObject {
         }
 
         if matchesPairedDevice {
-            finish(.passed("配对记录有效，且可通过\(TunnelProvider.current.inlineName)访问这台 iPhone。"))
+            finish(.passed("配对记录有效，且可通过\(linkName)访问这台 iPhone。"))
         } else {
             sawNonMatchingService = true
         }

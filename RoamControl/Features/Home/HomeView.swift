@@ -308,7 +308,6 @@ struct HomeView: View {
                         isFavourite: mapModel.selectedLocation.map(appModel.isFavourite) ?? false,
                         isPaired: isPaired,
                         sessionPhase: appModel.deviceSession.phase,
-                        localDevVPNInstallURL: appModel.localDevVPNInstallURL,
                         isPreviewingWalkingRoute: routePlanner.isLoading,
                         isLocatingRouteOrigin: routePlanner.isLocatingOrigin,
                         walkingRouteError: routePlanner.errorMessage ?? unusableRouteMessage,
@@ -450,38 +449,7 @@ struct HomeView: View {
                 }
             }
 
-            if let guidance = appModel.deviceSession.mobileDataGuidance {
-                Color.black.opacity(0.34)
-                    .ignoresSafeArea()
-
-                VStack {
-                    Spacer()
-                    MobileDataGuidanceView(
-                        guidance: guidance,
-                        onEnableTunnel: appModel.deviceSession.enableTunnel,
-                        onRetry: appModel.deviceSession.retryConnection,
-                        onUseMobileData: appModel.deviceSession.useMobileDataGuidance,
-                        onMobileDataOff: appModel.deviceSession.confirmMobileDataIsOff,
-                        onCancel: appModel.stopLocationSession,
-                        onDone: {
-                            if appModel.isRestoringInterruptedSession {
-                                appModel.completeInterruptedSessionRestorationAfterMobileData()
-                            } else {
-                                appModel.deviceSession.dismissMobileDataGuidance()
-                            }
-                        }
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
-                .zIndex(10)
-            }
-
-            if
-                let recovery = appModel.interruptedSession,
-                appModel.deviceSession.mobileDataGuidance == nil
-            {
+            if let recovery = appModel.interruptedSession {
                 Color.black.opacity(0.34)
                     .ignoresSafeArea()
 
@@ -570,7 +538,7 @@ struct HomeView: View {
             )
 
             switch newPhase {
-            case .openingTunnel, .discovering, .connecting, .active, .stopping:
+            case .discovering, .connecting, .active, .stopping:
                 mapModel.invalidateRealLocationCache()
                 // 新会话开始或正在停止：之前留下的「回中」标记作废，免得会话中途又去找真实位置。
                 shouldRefreshRealLocationWhenActive = false
@@ -772,7 +740,7 @@ struct HomeView: View {
         switch appModel.deviceSession.phase {
         case .active, .stopping:
             false
-        case .idle, .openingTunnel, .discovering, .connecting, .failed:
+        case .idle, .discovering, .connecting, .failed:
             true
         }
     }
@@ -781,7 +749,7 @@ struct HomeView: View {
         switch appModel.deviceSession.phase {
         case .idle, .failed:
             true
-        case .openingTunnel, .discovering, .connecting, .active, .stopping:
+        case .discovering, .connecting, .active, .stopping:
             false
         }
     }

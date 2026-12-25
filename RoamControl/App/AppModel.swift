@@ -29,8 +29,6 @@ final class AppModel {
     private(set) var dismissedResumeLocationID: String?
     private(set) var appearance: AppAppearance
     private(set) var mapDisplayStyle: MapDisplayStyle
-    /// 标准版的隧道由谁提供。隧道版自带隧道，这一项对它没有意义。
-    private(set) var externalTunnelSource: ExternalTunnelSource
     private(set) var sharesAnonymousUsageStatistics: Bool
     private(set) var locationJitterRadius: Double
     private(set) var keepsAliveInBackground: Bool
@@ -54,7 +52,6 @@ final class AppModel {
     let onDevicePairing: OnDevicePairingCoordinator
     let deviceSession: LocalDeviceSessionCoordinator
     private let usageAnalytics: UsageAnalyticsService
-    let localDevVPNInstallURL = URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044")!
 
     /// 「快捷指令」的执行环境拿不到 SwiftUI 的环境对象，因此需要一个共享实例。
     /// 应用自身也使用同一个实例，保证指令与界面操作作用于同一份状态。
@@ -80,9 +77,6 @@ final class AppModel {
         self.mapDisplayStyle = MapDisplayStyle(
             rawValue: preferences.string(forKey: Self.mapDisplayStyleKey) ?? ""
         ) ?? .standard
-        self.externalTunnelSource = ExternalTunnelSource(
-            rawValue: preferences.string(forKey: ExternalTunnelSource.storageKey) ?? ""
-        ) ?? .localDevVPN
         self.sharesAnonymousUsageStatistics = Self.initialUsageStatisticsPreference(
             in: preferences
         )
@@ -205,13 +199,6 @@ final class AppModel {
     func setMapDisplayStyle(_ style: MapDisplayStyle) {
         mapDisplayStyle = style
         preferences.set(style.rawValue, forKey: Self.mapDisplayStyleKey)
-    }
-
-    /// 写的是 UserDefaults.standard 那份——TunnelProvider 在非 MainActor 的
-    /// 位置直接读同一个键，不经过 AppModel。
-    func setExternalTunnelSource(_ source: ExternalTunnelSource) {
-        externalTunnelSource = source
-        preferences.set(source.rawValue, forKey: ExternalTunnelSource.storageKey)
     }
 
     func markReleaseNotesAsSeen() {
@@ -504,12 +491,6 @@ final class AppModel {
         deviceSession.stop()
     }
 
-    func completeInterruptedSessionRestorationAfterMobileData() {
-        guard isRestoringInterruptedSession, restorationReachedActiveSession else { return }
-        deviceSession.dismissMobileDataGuidance()
-        deviceSession.stop()
-    }
-
     func dismissInterruptedSessionRecovery() {
         interruptedSession = nil
         interruptedSessionError = nil
@@ -560,7 +541,6 @@ final class AppModel {
     /// - `roamcontrol://simulate?url=<地图分享链接或含链接的整段文本>`
     /// - `roamcontrol://restore`
     /// - `roamcontrol://favourites`
-    /// - 其余（如标准版启用 LocalDevVPN 后的回跳）沿用既有处理
     ///
     /// URL Scheme 不受自签改写 Bundle ID 的影响，因此基于它的快捷指令可以直接分发。
     func handleOpenURL(_ url: URL) {
@@ -580,7 +560,7 @@ final class AppModel {
             externalEntryError = nil
             shouldPresentFavourites = true
         default:
-            deviceSession.handleOpenURL(url)
+            break
         }
     }
 
@@ -870,7 +850,7 @@ final class AppModel {
             } else {
                 connectionState = .notConfigured
             }
-        case .openingTunnel, .discovering, .connecting, .stopping:
+        case .discovering, .connecting, .stopping:
             connectionState = .connecting
         case .active(let target):
             connectionState = .active
@@ -887,9 +867,7 @@ final class AppModel {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(400))
                     guard let self, self.isRestoringInterruptedSession else { return }
-                    if self.deviceSession.mobileDataGuidance != .turnBackOn {
-                        self.deviceSession.stop()
-                    }
+                    self.deviceSession.stop()
                 }
             } else {
                 persistActiveSessionRecovery(at: target)
@@ -898,8 +876,7 @@ final class AppModel {
             pendingSessionAnalyticsEvent = nil
             connectionState = .failed(message: message)
             // 会话可能是在运行中失败的（例如下发新坐标被拒），那时锁屏卡片正挂着。
-            // 不收掉的话它会一直显示一个已经不存在的模拟位置，而隧道那边已经
-            // 随会话结束关掉了。没有活动时 stop() 是空操作。
+            // 不收掉的话它会一直显示一个已经不存在的模拟位置。没有活动时 stop() 是空操作。
             LocationActivityController.shared.stop()
             if isRestoringInterruptedSession {
                 isRestoringInterruptedSession = false

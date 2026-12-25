@@ -10,7 +10,6 @@ struct LocationSelectionCard: View {
     let isFavourite: Bool
     let isPaired: Bool
     let sessionPhase: DeviceSessionPhase
-    let localDevVPNInstallURL: URL
     let isPreviewingWalkingRoute: Bool
     /// 预览的第一步：在等「我的位置」定位。
     let isLocatingRouteOrigin: Bool
@@ -105,14 +104,6 @@ struct LocationSelectionCard: View {
 
                 if showsStatusRow {
                     statusRow
-                }
-
-                if shouldOfferLocalDevVPN {
-                    Link(destination: localDevVPNInstallURL) {
-                        Label("获取 LocalDevVPN", systemImage: "arrow.up.right.square")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity)
                 }
             } else {
                 HStack(spacing: 14) {
@@ -521,7 +512,7 @@ struct LocationSelectionCard: View {
 
     private var isWorking: Bool {
         switch sessionPhase {
-        case .openingTunnel, .discovering, .connecting, .stopping:
+        case .discovering, .connecting, .stopping:
             true
         case .idle, .active, .failed:
             false
@@ -533,17 +524,8 @@ struct LocationSelectionCard: View {
         return false
     }
 
-    /// 只有标准版才需要引导去装 LocalDevVPN——隧道版自带隧道，这个入口不出现。
-    private var shouldOfferLocalDevVPN: Bool {
-        guard TunnelProvider.current == .localDevVPN else { return false }
-        guard case .failed(let message) = sessionPhase else { return false }
-        return message.localizedCaseInsensitiveContains("安装 LocalDevVPN")
-    }
-
     private var primaryTitle: String {
         switch sessionPhase {
-        case .openingTunnel:
-            TunnelProvider.current.preparingTitle
         case .discovering:
             "正在查找这台 iPhone…"
         case .connecting:
@@ -564,7 +546,7 @@ struct LocationSelectionCard: View {
         case .active: isShowingActiveTarget ? "stop.circle.fill" : "location.fill"
         case .failed: "arrow.clockwise"
         case .idle: "location.fill"
-        case .openingTunnel, .discovering, .connecting, .stopping: "hourglass"
+        case .discovering, .connecting, .stopping: "hourglass"
         }
     }
 
@@ -583,7 +565,7 @@ struct LocationSelectionCard: View {
         switch sessionPhase {
         case .idle, .failed:
             true
-        case .openingTunnel, .discovering, .connecting, .active, .stopping:
+        case .discovering, .connecting, .active, .stopping:
             false
         }
     }
@@ -592,21 +574,9 @@ struct LocationSelectionCard: View {
         switch sessionPhase {
         case .idle, .active:
             true
-        case .openingTunnel, .discovering, .connecting, .stopping, .failed:
+        case .discovering, .connecting, .stopping, .failed:
             false
         }
-    }
-
-    /// 停止时是否顺带关闭 VPN，只在确实会关的时候才这么写。
-    ///
-    /// 标准版的隧道由 LocalDevVPN 提供，wloc 不会去关它；隧道版里用户自己在设置页
-    /// 开的那条也不关（多半是留给别的 sideload 工具共用）。只有 wloc 为这次会话
-    /// 拉起来的隧道才会随会话一起收掉。
-    private var stopAlsoClosesTunnelSuffix: String {
-        guard TunnelProvider.current == .builtIn,
-              LocalTunnelController.shared.willStopWithSession
-        else { return "" }
-        return "，同时自动关闭 VPN 连接"
     }
 
     /// 模拟中又选了别的点时，起点行已写明正在用哪里，「更新位置」写明要去哪里，状态行就不再重复。
@@ -621,14 +591,12 @@ struct LocationSelectionCard: View {
             return isPaired
                 ? "开始后，停止即可恢复真实位置。"
                 : "在开始位置控制前，请先配对这台 iPhone。"
-        case .openingTunnel:
-            return TunnelProvider.current.preparingDetail
         case .discovering:
-            return "正在通过专用本地隧道查找已配对的 iPhone。"
+            return "正在通过免 VPN 直连查找已配对的 iPhone。"
         case .connecting:
             return "正在打开安全位置会话。"
         case .active:
-            return "正在使用此位置。停止即可恢复真实位置\(stopAlsoClosesTunnelSuffix)。"
+            return "正在使用此位置。停止即可恢复真实位置。"
         case .stopping:
             return "正在恢复这台 iPhone 的真实位置。"
         case .failed(let message):
@@ -640,7 +608,7 @@ struct LocationSelectionCard: View {
         switch sessionPhase {
         case .active: "checkmark.circle.fill"
         case .failed: "exclamationmark.triangle.fill"
-        case .openingTunnel, .discovering, .connecting, .stopping: "hourglass"
+        case .discovering, .connecting, .stopping: "hourglass"
         case .idle: "location.slash"
         }
     }
@@ -649,7 +617,7 @@ struct LocationSelectionCard: View {
         switch sessionPhase {
         case .active: .green
         case .failed: .red
-        case .openingTunnel, .discovering, .connecting, .stopping: .orange
+        case .discovering, .connecting, .stopping: .orange
         case .idle: .secondary
         }
     }
