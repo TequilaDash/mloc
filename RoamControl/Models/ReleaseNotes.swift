@@ -28,19 +28,19 @@ struct ReleaseNote {
 /// 用户升级后首次打开应用会自动看到一次，之后不再打扰。
 enum ReleaseNotes {
     static let current = ReleaseNote(
-        version: "1.5",
-        build: "44",
-        summary: "免 VPN 版（novpn）：彻底去掉本机隧道扩展和对 LocalDevVPN / 网络扩展的依赖，改用 ldprobe 的本机 IPv4 直连方式访问本机配对服务。",
+        version: "1.5.1",
+        build: "45",
+        summary: "免 VPN 版（novpn）诊断修正：明确 remoted 拒绝本机地址直连的失败原因，不再误导用户重复配对。",
         highlights: [
             ReleaseNote.Highlight(
-                symbol: "wifi",
-                title: "不再需要 VPN 或隧道扩展",
-                detail: "移除 WlocTunnel 网络扩展与 Go MITM 代理，不需要 packet-tunnel-provider / allow-vpn 权限，免费 Apple ID 自签也能完整使用，也不再和其他 VPN 冲突。"
+                symbol: "exclamationmark.triangle.fill",
+                title: "重要：RemotePairing 不支持免 VPN 直连",
+                detail: "iOS 17+ 的 remotepairingdeviced 只接受经回环隧道反射（10.7.0.1）到达的连接；ldprobe 直连到达的是设备自身地址，会被直接重置。配对记录未失效，重配无效。请使用带隧道的版本，或配置 MFi 凭据走虚拟外设。"
             ),
             ReleaseNote.Highlight(
-                symbol: "network",
-                title: "ldprobe 式本机直连",
-                detail: "连接本机配对服务时改用 AF_INET6 + IPV6_V6ONLY=0 + IPV6_BOUND_IF=lo0，并绑定本机 IPv4 映射地址。需要连接 Wi‑Fi，或在蜂窝网络下开启个人热点；纯蜂窝或飞行模式下不可用。"
+                symbol: "stethoscope",
+                title: "更清楚的失败诊断",
+                detail: "握手失败时显示 local/peer 地址与底层 errno；并移除了会落到 127.0.0.1 的回退连接，避免触发 remoted 限流或卡死状态机。"
             ),
             ReleaseNote.Highlight(
                 symbol: "iphone.and.arrow.forward",

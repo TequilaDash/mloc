@@ -157,15 +157,14 @@ jobs:
           - **ldprobe 式本机直连**：Rust 配对引擎用 AF_INET6 + IPV6_V6ONLY=0 + IPV6_BOUND_IF=lo0，绑定并连接本机 IPv4 映射地址（::ffff:<本机 IPv4>），直接访问这台 iPhone 自身的配对服务（Remote Pairing / RSD）与位置模拟引擎（DVT LocationSimulation）。
           - 保留：设备端配对（无码 / 配对码）、RPPairing 文件导入导出、路线与摇杆、实时活动；带 MFi 凭据时虚拟外设路径仍可用。
 
-          ### 前提条件
+          ### ⚠️ 重要限制
 
-          必须存在「非回环、非点对点」的本机 IPv4 接口：
+          - iOS 17+ 的 `remotepairingdeviced` 只接受经回环隧道反射（如 `10.7.0.1`）到达的连接，会主动重置来自设备自身地址（回环 / 本机 Wi‑Fi IPv4）的配对握手。
+          - 因此本分支的 ldprobe 直连**无法完成配对的 RemotePairing 位置模拟**（表现为 `remoted 拒绝了这次会话握手`）。配对记录未失效，重新配对没有用；反复重试可能触发约 30 分钟限流。
+          - 免 VPN 可用路径：配置 MFi‑v3 凭据后走虚拟外设路径（无需配对/隧道，iOS ≤ 27.3.1）；或使用带隧道的版本（主线 v1.4 / v1.3）。
+          - 需要连接 Wi‑Fi 或开启个人热点才能让 ldprobe 的 socket 生效。
 
-          - ✅ 连接 Wi‑Fi（en0）
-          - ✅ 蜂窝网络下开启个人热点（bridge100，通常为 172.20.10.1）
-          - ❌ 纯蜂窝或飞行模式下不可用，应用会提示原因
-
-          ldprobe 路径属于研究性利用，实际可达性以真机与系统版本为准。安装与使用说明见 [README](https://github.com/${GITHUB_REPOSITORY}#readme)，变更见 [CHANGELOG](https://github.com/${GITHUB_REPOSITORY}/blob/novpn/CHANGELOG.md)。
+          安装与使用说明见 [README](https://github.com/${GITHUB_REPOSITORY}#readme)，变更见 [CHANGELOG](https://github.com/${GITHUB_REPOSITORY}/blob/novpn/CHANGELOG.md)。
 
           \`\`\`
           ${IPA_NAME}

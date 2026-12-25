@@ -2,6 +2,13 @@
 
 本文件记录 wloc / MLoc for iOS 的重要变更。
 
+## [1.5.1] — Build 45
+
+### 修复
+
+- **明确 RemotePairing 失败原因**：`attempt_pair_verify` 失败时不再吞掉底层错误，界面显示 `local`/`peer` 地址与 errno 错误链。经查证，iOS 17+ 的 `remotepairingdeviced` 会主动拒绝来自设备自身（回环 / 本机 IPv4）的配对握手，只接受经隧道反射（如 `10.7.0.1`）到达的连接；因此 novpn 的 ldprobe 直连只能打通 `lockdownd` 62078（且 iOS 27 上仅限未鉴权查询），**无法完成配对的 RemotePairing 位置模拟**。配对记录没有失效，重新配对无效
+- **移除 0.0.0.0 → 127.0.0.1 的回退连接**：失败重试时不会再尝试经回环地址连 remoted，避免触发约 30 分钟限流或卡死其状态机（需开关开发者模式才能恢复）
+
 ## [1.5] — Build 44（novpn 免 VPN 分支）
 
 基于 1.3（Build 38）的 `novpn` 分支：彻底去掉回环 VPN 隧道依赖，改用 ldprobe 式的本机 IPv4 直连。

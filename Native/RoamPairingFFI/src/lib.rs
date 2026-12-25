@@ -517,6 +517,17 @@ async fn run_pairing(
     })
 }
 
+/// 展开错误链，保留 io 层 errno 等真正原因，便于界面直接显示排障线索。
+fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cursor = err.source();
+    while let Some(item) = cursor {
+        parts.push(item.to_string());
+        cursor = item.source();
+    }
+    parts.join(" <- ")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_location_session(
     pairing_record_bytes: Vec<u8>,
@@ -557,12 +568,25 @@ async fn run_location_session(
         })?
         .map_err(|_| "Roam Control could not reach the iPhone through LocalDevVPN.".to_string())?;
 
+    let local_endpoint = stream
+        .local_addr()
+        .map(|address| address.to_string())
+        .unwrap_or_default();
+    let peer_endpoint = stream
+        .peer_addr()
+        .map(|address| address.to_string())
+        .unwrap_or_default();
     let socket = RpPairingSocket::new(stream);
     let mut remote_pairing = RemotePairingClient::new(socket, DEFAULT_HOST_NAME);
-    timeout(SESSION_TIMEOUT, remote_pairing.attempt_pair_verify())
+    if let Err(err) = timeout(SESSION_TIMEOUT, remote_pairing.attempt_pair_verify())
         .await
         .map_err(|_| "The paired iPhone did not respond in time.".to_string())?
-        .map_err(|_| "The iPhone rejected the saved pairing session.".to_string())?;
+    {
+        return Err(format!(
+            "The iPhone rejected the saved pairing session. local={local_endpoint} peer={peer_endpoint} error={err} cause={}",
+            error_chain(&err)
+        ));
+    }
     timeout(
         SESSION_TIMEOUT,
         remote_pairing.validate_pairing(&mut pairing_file),

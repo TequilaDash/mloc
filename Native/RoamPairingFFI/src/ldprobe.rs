@@ -117,17 +117,19 @@ fn v4_mapped(addr: Ipv4Addr) -> [u8; 16] {
 /// 依次尝试：
 /// 1. 绑定源 `::ffff:<local>`，连接 `::ffff:<target>`
 /// 2. 不绑定源，连接 `::ffff:<target>`
-/// 3. 绑定源 `::ffff:<local>`，连接 `::ffff:0.0.0.0`（由系统选本地可投递地址）
+///
+/// 刻意不做「连接 `::ffff:0.0.0.0`（落到 127.0.0.1）」的回退：RemotePairing 的
+/// `remoted` 会拒绝从回环地址发起的配对握手，多次失败还会被限流约 30 分钟，
+/// 甚至把守护进程状态机卡死（需开关开发者模式才能恢复）。
 fn connect_blocking(
     local: Ipv4Addr,
     target: Ipv4Addr,
     port: u16,
     timeout: Duration,
 ) -> io::Result<std::net::TcpStream> {
-    let attempts: [(Option<Ipv4Addr>, Ipv4Addr); 3] = [
+    let attempts: [(Option<Ipv4Addr>, Ipv4Addr); 2] = [
         (Some(local), target),
         (None, target),
-        (Some(local), Ipv4Addr::UNSPECIFIED),
     ];
     let mut last_err: Option<io::Error> = None;
     for (source, destination) in attempts {

@@ -6,18 +6,27 @@
 
 <p align="center">模拟本机定位，供 App 开发与测试使用。<br>仅用于你自己拥有并控制的设备。</p>
 
+## ⚠️ 重要限制（1.5.1 起明确）
+
+`ldprobe` 的免回环直连**只能访问 `lockdownd` 62078 的未鉴权查询**，**无法完成配对的 RemotePairing 位置模拟**：
+
+- iOS 17+ 的 `remotepairingdeviced`（remoted）只接受经回环隧道反射（如 `10.7.0.1`）到达的连接，会主动重置来自设备自身地址（回环 / 本机 Wi‑Fi IPv4）的配对握手（TCP 能连上，发出 `RPPairing` 握手帧即被 RST/EOF）。
+- 所以本分支的「免配对记录 + 配对后 DVT 位置模拟」路径在真机上会报错 `remoted 拒绝了这次会话握手`。**配对记录并未失效，重新配对没有用**，反复重试还可能触发 remoted 约 30 分钟限流，甚至卡死其状态机（需开关开发者模式恢复）。
+- 可用的免 VPN 路径只有：① 配置 MFi‑v3 凭据后走「虚拟外设」路径（不需要配对/隧道，iOS ≤ 27.3.1）；② 带隧道的版本（主线 v1.4 的 gs‑loc MITM + 隧道，或 v1.3 的配对 + 隧道）。
+- 本分支保留的价值：作为「免 VPN 时本机 62078 可达性 / 连接诊断」与虚拟外设路径的基础。
+
 ## 这个分支改了什么
 
 `novpn` 分支把定位链路从「本机回环 VPN 隧道 + Network Extension 扩展」改成了 **ldprobe 式的免回环直连**：
 
 - **彻底移除** `WlocTunnel.appex`（Network Extension）、`TunnelShared`、Go 写的 gs-loc MITM 代理（`WLocMitmGo` / `libwloc_mitm.a`）以及所有隧道管理代码（`TunnelProvider`、`LocalTunnelController`、`LocalTunnelView`、`TunnelIntents`、`MobileDataGuidanceView`、`codemagic.yaml`）。
 - **不再需要** `packet-tunnel-provider` / `allow-vpn` 等任何 entitlements，**免费 Apple ID 自签即可**；不再与其它 VPN（Surge / ClashMi / Shadowrocket 等）抢占槽位，也不需要安装 LocalDevVPN。
-- **连接路径**：Rust 配对引擎（`Native/RoamPairingFFI/src/ldprobe.rs`）在发起每条 TCP 连接时，改用 `AF_INET6` + `IPV6_V6ONLY=0` + `IPV6_BOUND_IF=lo0`，绑定本机 IPv4 的映射地址 `::ffff:<本机 IPv4>`，连接 `::ffff:<本机 IPv4>`（或 `::ffff:0.0.0.0`）。这样沙盒内的应用无需借助 VPN 隧道，即可访问这台 iPhone 自身监听在 IPv4 上的配对服务（Remote Pairing / RSD）与位置模拟引擎（DVT `LocationSimulation`）。
+- **连接路径**：Rust 配对引擎（`Native/RoamPairingFFI/src/ldprobe.rs`）在发起每条 TCP 连接时，改用 `AF_INET6` + `IPV6_V6ONLY=0` + `IPV6_BOUND_IF=lo0`，绑定本机 IPv4 的映射地址 `::ffff:<本机 IPv4>`，连接 `::ffff:<本机 IPv4>`。这条路径能通过沙盒访问本机 `lockdownd` 62078 的未鉴权查询，但 remoted 会重置来自自身地址的 RemotePairing 握手（见上方重要限制）。
 - **前提条件**：设备上必须存在「非回环、非点对点」的可本地投递 IPv4 接口。
   - ✅ **连接 Wi‑Fi**（`en0` 获得局域网地址）
   - ✅ **蜂窝网络下开启个人热点**（系统创建 `bridge100`，通常是 `172.20.10.1/28`）
   - ❌ 纯蜂窝（`pdp_ip0` 是点对点接口）或飞行模式下没有可用接口，应用会给出明确提示（`LDProbeLink.noInterfaceMessage`）。
-- **保留的功能**：设备端配对（无码 / 配对码）、RPPairing 文件导入导出、Remote Pairing / RSD / DVT 位置模拟、路线与摇杆、实时活动；如果包内带有 MFi 凭据，虚拟外设（无需配对）路径同样可用。
+- **保留的功能**：设备端配对（无码 / 配对码）、RPPairing 文件导入导出、实时活动、路线与摇杆界面；**免 VPN 实际可用的定位路径只有虚拟外设（需 MFi 凭据，iOS ≤ 27.3.1）**。配对后的 Remote Pairing / DVT 代码仍保留，但需要隧道才能工作。
 - **不保证**：`ldprobe` 属于研究性利用路径，苹果可能在未来 iOS 版本修补（社区在 iOS 27.2 上观测到 62078 端口的 `QueryType` 连接会被 `ECONNRESET`，而 RSD 端口可达）。能否连接以真机实测为准；失败时连接状态页会说明原因。
 
 ## 致谢

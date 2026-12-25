@@ -34,6 +34,20 @@ enum PairingEngineMessages {
     /// 「操作失败」——那样连排查线索都没了。
     static func localized(_ raw: String) -> Localized {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 免 VPN 直连（ldprobe）到本机 RemotePairing 端口时，remoted 在握手中直接
+        // 重置连接。这不是配对记录失效——iOS 17+ 的 remoted 拒绝来自设备自身
+        // （回环 / 本机 IPv4）的配对握手，只接受经隧道反射到达的连接。带上
+        // local/peer 与底层 errno，方便在界面上一眼确认卡在哪一层。
+        let rejectedPrefix = "The iPhone rejected the saved pairing session."
+        if key.hasPrefix(rejectedPrefix) {
+            let detail = key.dropFirst(rejectedPrefix.count)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let suffix = detail.isEmpty ? "" : "\n诊断：\(detail)"
+            return Localized(
+                text: "本机 RemotePairing 服务（remoted）拒绝了这次会话握手。iOS 17+ 的 remoted 只接受经回环隧道反射到达的连接，免 VPN 直连到达的是这台 iPhone 自身的地址，会被直接重置；配对记录本身没有失效，重新配对也无效，反而可能触发约 30 分钟限流。请改用带隧道的版本，或配置 MFi 凭据使用虚拟外设路径。\(suffix)",
+                kind: .unreachable
+            )
+        }
         return Localized(text: table[key] ?? raw, kind: kind(for: key))
     }
 
