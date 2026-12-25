@@ -12,7 +12,7 @@
 - **ldprobe 免回环传输** —— Rust 配对引擎新增 `ldprobe.rs`：所有 TCP 连接改为 `AF_INET6` + `IPV6_V6ONLY=0` + `IPV6_BOUND_IF=lo0`，绑定并连接 `::ffff:<本机 IPv4>`（回退 `::ffff:0.0.0.0`），依次尝试源地址绑定、不绑定、目的 0.0.0.0 三种组合
 - **本机 IPv4 选择** —— Swift 侧新增 `LDProbeLink`，与 Rust 一致地过滤接口：优先 `en0`（Wi‑Fi），其次 `bridge100`（个人热点），排除回环 / 点对点 / 蜂窝 / 隧道接口；找不到可用接口时给出明确提示
 - **会话状态机精简** —— 移除 `.openingTunnel` 阶段与移动数据引导流程；会话直接进入发现 / 连接；连接状态页与「连接检查」保留，改为检查免 VPN 直连的可达性
-- **工程与标识** —— 工程移除 WlocTunnel target，部署目标保持 iOS 27.0，版本号 1.5（Build 44），Bundle ID 跟随主线的 `com.huami.mloc`，显示名 `MLoc`；新增 GitHub Actions 工作流 `.github/workflows/build-novpn.yml` 自动编译 Rust、归档、打包并发布未签名 IPA
+- **工程与标识** —— 工程移除 WlocTunnel target，版本号 1.5（Build 44），Bundle ID 跟随主线的 `com.huami.mloc`，显示名 `MLoc`；新增 GitHub Actions 工作流 `.github/workflows/build-novpn.yml`，在 `macos-26-intel`（Xcode 26.6 / iOS 26.5 SDK）上自动编译 Rust、归档、打包并发布未签名 IPA。部署目标：工程为 iOS 27.0，CI 在 SDK < 27 时自动降为 26.0（本版产物 `MinimumOSVersion = 26.0`）
 
 ### 前提与已知限制
 

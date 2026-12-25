@@ -34,7 +34,7 @@
 
 ## 构建
 
-环境要求：macOS、Xcode（优先 27；若只有 26 的 SDK 可通过 `IPHONEOS_DEPLOYMENT_TARGET` 覆盖）、Rust（rustup）。
+环境要求：macOS、Xcode（优先 27；CI 实际用 Xcode 26.6 / iOS 26.5 SDK 并通过 `IPHONEOS_DEPLOYMENT_TARGET` 覆盖为 26.0 构建成功）、Rust（rustup）。
 
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -52,7 +52,7 @@ xcodebuild clean archive \
   CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM=""
 ```
 
-推送 tag（如 `v1.5`）会触发 `.github/workflows/build-novpn.yml`：编译 Rust 引擎 → 归档 → 打包未签名 IPA → 上传 Artifact 并发布到 GitHub Release（`MLoc-novpn-1.5-44-unsigned.ipa`）。未签名 IPA 请用自己的 Apple 账号通过 SideStore / AltStore / 爱思等工具自签安装。
+推送 tag（如 `v1.5`）会触发 `.github/workflows/build-novpn.yml`（`runs-on: macos-26-intel`，当前镜像提供 Xcode 26.6 / iOS 26.5 SDK；若存在 Xcode 27 会自动优先选用）：编译 Rust 引擎 → 归档 → 打包未签名 IPA → 上传 Artifact 并发布到 GitHub Release（`MLoc-novpn-1.5-44-unsigned.ipa`）。产物不含任何 entitlements 与隧道扩展；部署目标在 SDK < 27 时自动降为 iOS 26.0（本版 `MinimumOSVersion = 26.0`）。未签名 IPA 请用自己的 Apple 账号通过 SideStore / AltStore / 爱思等工具自签安装。
 
 ## 许可
 

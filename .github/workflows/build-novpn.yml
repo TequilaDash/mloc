@@ -149,7 +149,7 @@ jobs:
           NOTES=$(cat <<EOF
           **MLoc novpn 免 VPN 版 v${VERSION}（Build ${BUILD}）未签名 IPA**
 
-          未签名包，请用自己的 Apple 账号通过 SideStore / AltStore / 爱思等工具自签后安装。需要 iOS 27.0 及以上，并开启开发者模式。
+          未签名包，请用自己的 Apple 账号通过 SideStore / AltStore / 爱思等工具自签后安装。需要 iOS 26.0 及以上，并开启开发者模式。
 
           ### 这个版本不同在哪
 
